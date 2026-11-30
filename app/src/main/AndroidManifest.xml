@@ -4,7 +4,7 @@
         android:allowBackup="true"
         android:label="复利科学计算器"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Calculator">
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
