@@ -1,5 +1,6 @@
 package com.example.calculator
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -8,15 +9,26 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.*
 
@@ -147,7 +159,7 @@ private fun pretty(s: String) = s.replace("*", "×").replace("/", "÷").replace(
     var tab by remember { mutableStateOf(0) }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TabRow(selectedTabIndex = tab) {
-            listOf("标准", "复利", "科学").forEachIndexed { idx, name ->
+            listOf("标准", "复利", "科学", "汇率").forEachIndexed { idx, name ->
                 Tab(selected = tab == idx, onClick = { tab = idx }, text = { Text(name) })
             }
         }
@@ -155,6 +167,7 @@ private fun pretty(s: String) = s.replace("*", "×").replace("/", "÷").replace(
             0 -> StdCalc()
             1 -> CompoundCalc()
             2 -> SciCalc()
+            3 -> ExchangeTab()
         }
     }
 }
@@ -305,5 +318,175 @@ private fun pretty(s: String) = s.replace("*", "×").replace("/", "÷").replace(
         Spacer(Modifier.height(16.dp))
         Text("公式：终值 = 本金·(1+r/n)^(n·t) + 每期追加·[((1+r/n)^(n·t)−1)/(r/n)]（期末投入）",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
+    }
+}
+
+/* ---------------- 汇率转换 ---------------- */
+private val COMMON_CCYS = listOf(
+    "CNY","HKD","MOP","USD","EUR","GBP","JPY","KRW","TWD",
+    "SGD","MYR","THB","AUD","CAD","NZD","CHF","INR","PHP"
+)
+
+private object FxStore {
+    private const val SP = "fx_cache"
+
+    fun save(ctx: Context, base: String, date: String, rates: Map<String, Double>) {
+        val o = JSONObject()
+        rates.forEach { (k, v) -> o.put(k, v) }
+        ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit()
+            .putString("base", base).putString("date", date).putString("rates", o.toString()).apply()
+    }
+
+    fun load(ctx: Context, base: String): Pair<Map<String, Double>, String>? {
+        val sp = ctx.getSharedPreferences(SP, Context.MODE_PRIVATE)
+        if (sp.getString("base", "") != base) return null
+        val date = sp.getString("date", "") ?: return null
+        val js = sp.getString("rates", "") ?: return null
+        return try {
+            val o = JSONObject(js); val m = mutableMapOf<String, Double>()
+            for (k in o.keys()) m[k] = o.getDouble(k)
+            Pair(m, date)
+        } catch (e: Exception) { null }
+    }
+}
+
+private fun fetchRates(base: String): Pair<Map<String, Double>, String>? {
+    var conn: HttpURLConnection? = null
+    return try {
+        conn = URL("https://open.er-api.com/v6/latest/$base").openConnection() as HttpURLConnection
+        conn.connectTimeout = 12000; conn.readTimeout = 12000
+        if (conn.responseCode != 200) null
+        else {
+            val body = conn.inputStream.bufferedReader().readText()
+            val obj = JSONObject(body)
+            if (obj.getString("result") != "success") null
+            else {
+                val ts = obj.optLong("time_last_update_unix", 0L) * 1000
+                val date = if (ts > 0)
+                    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(ts))
+                else "未知时间"
+                val ro = obj.getJSONObject("rates")
+                val m = mutableMapOf<String, Double>()
+                for (k in ro.keys()) m[k] = ro.getDouble(k)
+                Pair(m, date)
+            }
+        }
+    } catch (e: Exception) { null } finally { conn?.disconnect() }
+}
+
+@Composable private fun CcyPicker(label: String, selected: String,
+    options: List<String>, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { expanded = true }, shape = RoundedCornerShape(12.dp)) {
+            Text("$selected $label", fontSize = 16.sp)
+            Spacer(Modifier.width(4.dp))
+            Text("▾", fontSize = 12.sp)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { c ->
+                DropdownMenuItem(text = { Text(c) }, onClick = { onSelect(c); expanded = false })
+            }
+        }
+    }
+}
+
+@Composable private fun ExchangeTab() {
+    val ctx = LocalContext.current
+    var amount by remember { mutableStateOf("100") }
+    var from by remember { mutableStateOf("HKD") }
+    var to by remember { mutableStateOf("CNY") }
+    var rates by remember { mutableStateOf<Map<String, Double>?>(null) }
+    var updated by remember { mutableStateOf("") }
+    var hint by remember { mutableStateOf("正在获取汇率…") }
+    val scope = rememberCoroutineScope()
+
+    suspend fun load() {
+        hint = "正在获取汇率…"
+        val cached = withContext(Dispatchers.IO) { FxStore.load(ctx, from) }
+        if (cached != null) { rates = cached.first; updated = cached.second; hint = "" }
+        val net = withContext(Dispatchers.IO) { fetchRates(from) }
+        if (net != null) {
+            FxStore.save(ctx, from, net.second, net.first)
+            rates = net.first; updated = net.second; hint = ""
+        } else if (cached == null) {
+            hint = "无法连接汇率服务，请联网后点下方刷新"
+        } else {
+            hint = "网络不可用，显示的是上次缓存"
+        }
+    }
+
+    LaunchedEffect(from) { load() }
+
+    val amt = amount.toDoubleOrNull()
+    val rate = rates?.get(to)
+    val resultText = when {
+        rates == null -> hint
+        amt == null -> ""
+        rate == null -> "该货币暂不支持"
+        else -> money(amt * rate)
+    }
+    val options = (COMMON_CCYS + from + to).distinct()
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        // 从货币卡片
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+            Row(Modifier.fillMaxWidth().padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = amount,
+                    onValueChange = { v ->
+                        val f = v.filter { it.isDigit() || it == '.' }
+                        val clean = if (f.count { it == '.' } > 1)
+                            f.substring(0, f.indexOf('.', f.indexOf('.') + 1)) else f
+                        amount = clean
+                    },
+                    label = { Text("金额") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                CcyPicker("", from, options) { from = it }
+            }
+        }
+
+        // 中间：汇率信息 + 互换
+        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            val pairLine = rates?.get(to)?.let { "1 $from ≈ ${String.format(Locale.US, "%.4f", it)} $to" } ?: hint
+            Text(pairLine, fontSize = 14.sp, color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.weight(1f).padding(end = 8.dp))
+            Button(onClick = { val t = from; from = to; to = t },
+                shape = RoundedCornerShape(12.dp)) { Text("⇅ 互换", fontSize = 15.sp) }
+        }
+
+        // 到货币卡片（结果）
+        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+            Row(Modifier.fillMaxWidth().padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    resultText.ifEmpty { "—" },
+                    fontSize = 34.sp,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                CcyPicker("", to, options) { to = it }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(if (updated.isEmpty()) "" else "汇率更新：$updated",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
+            TextButton(onClick = { scope.launch { load() } }) { Text("刷新") }
+        }
+        Text("数据来自 open.er-api.com，每小时更新，仅供参考，交易以银行牌价为准。",
+            fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
     }
 }
