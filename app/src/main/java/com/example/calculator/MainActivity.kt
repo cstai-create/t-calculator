@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -161,10 +160,10 @@ private fun pretty(s: String) = s.replace("*", "×").replace("/", "÷").replace(
 }
 
 @Composable private fun Display(expr: String, res: String, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.End) {
-        Text(pretty(expr), fontSize = 30.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+    Column(modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.End) {
+        Text(pretty(expr), fontSize = 26.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.horizontalScroll(rememberScrollState()))
-        Text(res, fontSize = 44.sp, color = MaterialTheme.colorScheme.primary,
+        Text(res, fontSize = 40.sp, color = MaterialTheme.colorScheme.primary,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.horizontalScroll(rememberScrollState()))
     }
@@ -173,18 +172,22 @@ private fun pretty(s: String) = s.replace("*", "×").replace("/", "÷").replace(
 @Composable private fun Key(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     container: Color = MaterialTheme.colorScheme.surfaceVariant,
     content: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
-    Surface(onClick = onClick, shape = CircleShape, color = container,
-        modifier = modifier.aspectRatio(1f).padding(4.dp)) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(label, fontSize = 22.sp, color = content) }
+    Surface(onClick = onClick, shape = RoundedCornerShape(20.dp), color = container,
+        modifier = modifier.padding(3.dp)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(label, fontSize = 20.sp, color = content, maxLines = 1)
+        }
     }
 }
 
-@Composable private fun CalcKeyboard(rows: List<List<String>>, onKey: (String) -> Unit, equalHandler: () -> Unit = {}) {
-    Column(Modifier.fillMaxWidth().padding(8.dp)) {
+@Composable private fun CalcKeyboard(modifier: Modifier = Modifier, rows: List<List<String>>,
+    onKey: (String) -> Unit, equalHandler: () -> Unit = {}) {
+    Column(modifier.fillMaxWidth().padding(8.dp)) {
         rows.forEach { row ->
-            Row(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().weight(1f)) {
                 row.forEach { k ->
-                    Key(k, onClick = { if (k == "=") equalHandler() else onKey(k) }, modifier = Modifier.weight(1f),
+                    Key(k, onClick = { if (k == "=") equalHandler() else onKey(k) },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                         container = when (k) {
                             "=" -> MaterialTheme.colorScheme.primary
                             "C", "⌫", "±" -> MaterialTheme.colorScheme.tertiaryContainer
@@ -205,9 +208,9 @@ private fun pretty(s: String) = s.replace("*", "×").replace("/", "÷").replace(
     var expr by remember { mutableStateOf("") }
     var res by remember { mutableStateOf("") }
     fun recompute() { res = runCatching { fmt(Eval.eval(expr, true)) }.getOrDefault("") }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+    Column(Modifier.fillMaxSize()) {
         Display(expr, res)
-        CalcKeyboard(
+        CalcKeyboard(Modifier.weight(1f),
             rows = listOf(
                 listOf("C", "⌫", "%", "÷"), listOf("7", "8", "9", "×"),
                 listOf("4", "5", "6", "−"), listOf("1", "2", "3", "+"),
@@ -233,13 +236,15 @@ private fun pretty(s: String) = s.replace("*", "×").replace("/", "÷").replace(
     var res by remember { mutableStateOf("") }
     var rad by remember { mutableStateOf(true) }
     fun recompute() { res = runCatching { fmt(Eval.eval(expr, rad)) }.getOrDefault("") }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(if (rad) "弧度" else "角度", Modifier.align(Alignment.CenterVertically))
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(if (rad) "弧度" else "角度")
             Switch(checked = rad, onCheckedChange = { rad = it; recompute() })
         }
         Display(expr, res)
-        CalcKeyboard(
+        CalcKeyboard(Modifier.weight(1f),
             rows = listOf(
                 listOf("C", "⌫", "(", ")"), listOf("sin", "cos", "tan", "÷"),
                 listOf("ln", "log", "sqrt", "×"), listOf("^", "!", "%", "−"),
